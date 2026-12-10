@@ -188,12 +188,15 @@ class QuattHomeBatteryApiClient(QuattApiClient):
     ) -> dict[str, Any] | None:
         """Fetch home battery insights.
 
-        Without a date, returns the default (today) payload. When all three of
-        year/month/day are supplied the specific-date endpoint is used:
+        Without a date, defaults to today's date:
         ``/insights/homeBattery/{YYYY}/{MM}/{DD}``.
         """
         if not self._auth.is_authenticated or not self._installation_id:
             return None
+
+        if year is None and month is None and day is None:
+            today = datetime.now().astimezone()
+            year, month, day = today.year, today.month, today.day
 
         path = (
             f"/me/installation/{self._installation_id}/insights/homeBattery"
@@ -232,9 +235,9 @@ class QuattHomeBatteryApiClient(QuattApiClient):
         """Fetch the energy-flow timeseries + daily/monthly/yearly aggregate.
 
         Endpoints:
-          - day:   ``/insights/energyFlow/{YYYY}/{MM}/{DD}``
-          - month: ``/insights/energyFlow/{YYYY}/{MM}``
-          - year:  ``/insights/energyFlow/{YYYY}``
+        - day:   ``/insights/energyFlow/{YYYY}/{MM}/{DD}``
+        - month: ``/insights/energyFlow/{YYYY}/{MM}``
+        - year:  ``/insights/energyFlow/{YYYY}``
 
         Without any date argument, today's day-level response is returned.
         """
@@ -310,8 +313,8 @@ class QuattHomeBatteryApiClient(QuattApiClient):
         """Fetch the savings timeseries + aggregate for a month or year.
 
         Endpoints:
-          - month: ``/insights/savings/{YYYY}/{MM}``
-          - year:  ``/insights/savings/{YYYY}``
+        - month: ``/insights/savings/{YYYY}/{MM}``
+        - year:  ``/insights/savings/{YYYY}``
 
         Without arguments, the current year + current month is returned.
         """
@@ -405,13 +408,13 @@ class QuattHomeBatteryApiClient(QuattApiClient):
 
 
 def _summarize_today_insights(raw: Any) -> dict[str, Any] | None:
-    """Reduce today's quarter-hour timeseries to a small set of scalar fields.
+    """Reduce today's quarter-hour timeseries to a small set of scalar fields."""
+    if isinstance(raw, dict):
+        entries = raw.get("timeseries")
+    else:
+        entries = raw
 
-    The default (today) endpoint returns a plain list of 15-minute entries with
-    fields ``timestamp``, ``powerInKW``, ``chargeState``, ``controlAction`` and
-    ``controlMode`` (newest first).
-    """
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(entries, list) or not entries:
         return None
 
     total_charged_kwh = 0.0
@@ -421,10 +424,14 @@ def _summarize_today_insights(raw: Any) -> dict[str, Any] | None:
     charge_states: list[int] = []
     latest_timestamp: str | None = None
 
-    for entry in raw:
+    for entry in entries:
         if not isinstance(entry, dict):
             continue
-        power_kw = entry.get("powerInKW")
+
+        power_kw = entry.get("powerKw")
+        if power_kw is None:
+            power_kw = entry.get("powerInKW")
+
         if isinstance(power_kw, (int | float)):
             # Each entry covers 15 minutes = 0.25h
             energy_kwh = float(power_kw) * 0.25
@@ -435,11 +442,14 @@ def _summarize_today_insights(raw: Any) -> dict[str, Any] | None:
                 total_discharged_kwh += -energy_kwh
                 peak_discharge_kw = max(peak_discharge_kw, -float(power_kw))
 
-        charge_state = entry.get("chargeState")
+        charge_state = entry.get("chargeStatePercent")
+        if charge_state is None:
+            charge_state = entry.get("chargeState")
+
         if isinstance(charge_state, (int | float)):
             charge_states.append(int(charge_state))
 
-        timestamp = entry.get("timestamp")
+        timestamp = entry.get("startAt") or entry.get("timestamp")
         if isinstance(timestamp, str) and (
             latest_timestamp is None or timestamp > latest_timestamp
         ):
@@ -450,7 +460,7 @@ def _summarize_today_insights(raw: Any) -> dict[str, Any] | None:
         "totalDischargedKwh": round(total_discharged_kwh, 3),
         "peakChargeKw": round(peak_charge_kw, 3),
         "peakDischargeKw": round(peak_discharge_kw, 3),
-        "dataPoints": len(raw),
+        "dataPoints": len(entries),
     }
     if charge_states:
         summary["maxChargeStatePercent"] = max(charge_states)
