@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,47 @@ def test_summarize_today_insights() -> None:
     }
 
 
+def test_summarize_today_insights_timeseries_fields() -> None:
+    """The periodized timeseries dict with powerKw/chargeStatePercent/startAt is summarized."""
+    periodized = {
+        "granularity": "QUARTER_HOUR",
+        "timeseries": [
+            {
+                "startAt": "2026-12-10T02:00:00.000Z",
+                "powerKw": 4.0,
+                "chargeStatePercent": 24,
+            },
+            {
+                "startAt": "2026-12-10T02:15:00.000Z",
+                "powerKw": -2.0,
+                "chargeStatePercent": 18,
+            },
+            {
+                "startAt": "2026-12-10T02:30:00.000Z",
+                "powerKw": 0,
+                "chargeStatePercent": 18,
+            },
+            {
+                "startAt": "2026-12-10T02:45:00.000Z",
+                "powerKw": 6.0,
+                "chargeStatePercent": 40,
+            },
+        ],
+    }
+    summary = _summarize_today_insights(periodized)
+
+    assert summary == {
+        "totalChargedKwh": 2.5,  # (4.0 + 6.0) * 0.25h
+        "totalDischargedKwh": 0.5,  # 2.0 * 0.25h
+        "peakChargeKw": 6.0,
+        "peakDischargeKw": 2.0,
+        "dataPoints": 4,
+        "maxChargeStatePercent": 40,
+        "minChargeStatePercent": 18,
+        "latestTimestamp": "2026-12-10T02:45:00.000Z",
+    }
+
+
 def test_summarize_today_insights_skips_malformed_entries() -> None:
     """Non-dict entries and non-numeric powers are skipped but counted."""
     entries = [
@@ -78,6 +120,7 @@ def test_summarize_today_insights_no_optional_fields() -> None:
     [
         pytest.param(None, id="none"),
         pytest.param({}, id="empty-dict"),
+        pytest.param({"timeseries": []}, id="empty-timeseries"),
         pytest.param([], id="empty-list"),
         pytest.param("text", id="string"),
         pytest.param(42, id="number"),
@@ -86,19 +129,76 @@ def test_summarize_today_insights_no_optional_fields() -> None:
 def test_summarize_today_insights_invalid_input(
     raw: dict[str, object] | list[object] | str | int | None,
 ) -> None:
-    """Anything but a non-empty list yields None."""
+    """Invalid or empty inputs yield None."""
     assert _summarize_today_insights(raw) is None
 
 
-def test_summarize_today_insights_rejects_periodized_payload() -> None:
-    """The dated/periodized insights shape (a dict) is not summarized.
-
-    The summarizer only handles the plain list returned by the today
-    endpoint; the periodized endpoint result (period/timeseries dict, with
-    powerKw/chargeStatePercent field names) must yield None.
-    """
+def test_summarize_today_insights_periodized_payload() -> None:
+    """The dated/periodized insights fixture (period/timeseries dict) is summarized."""
     periodized = load_fixture("home_battery_insights_day.json")["result"]
-    assert _summarize_today_insights(periodized) is None
+    summary = _summarize_today_insights(periodized)
+
+    assert summary is not None
+    assert summary["dataPoints"] == len(periodized["timeseries"])
+    assert "totalChargedKwh" in summary
+    assert "totalDischargedKwh" in summary
+    assert "peakChargeKw" in summary
+    assert "peakDischargeKw" in summary
+
+
+# ---------------------------------------------------------------------------
+# get_home_battery_insights endpoint path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_home_battery_insights_defaults_to_today() -> None:
+    """Calling get_home_battery_insights() without a date uses today's YYYY/MM/DD path."""
+    calls: list[tuple[str, str]] = []
+
+    class _FakeAuth:
+        is_authenticated = True
+
+        async def request(self, method: str, path: str) -> tuple[int, dict[str, Any]]:
+            calls.append((method, path))
+            return 200, {"result": {"timeseries": []}}
+
+    client = QuattHomeBatteryApiClient(
+        session=object(), auth=_FakeAuth(), installation_id="INS-test"
+    )
+
+    today = datetime.now().astimezone()
+    expected_path = (
+        f"/me/installation/INS-test/insights/homeBattery/"
+        f"{today.year:04d}/{today.month:02d}/{today.day:02d}"
+    )
+
+    result = await client.get_home_battery_insights()
+
+    assert result == {"result": {"timeseries": []}}
+    assert calls == [("GET", expected_path)]
+
+
+@pytest.mark.asyncio
+async def test_get_home_battery_insights_specific_date() -> None:
+    """Calling get_home_battery_insights() with a date uses that exact YYYY/MM/DD path."""
+    calls: list[tuple[str, str]] = []
+
+    class _FakeAuth:
+        is_authenticated = True
+
+        async def request(self, method: str, path: str) -> tuple[int, dict[str, Any]]:
+            calls.append((method, path))
+            return 200, {"result": {"timeseries": []}}
+
+    client = QuattHomeBatteryApiClient(
+        session=object(), auth=_FakeAuth(), installation_id="INS-test"
+    )
+
+    result = await client.get_home_battery_insights(2026, 12, 10)
+
+    assert result == {"result": {"timeseries": []}}
+    assert calls == [("GET", "/me/installation/INS-test/insights/homeBattery/2026/12/10")]
 
 
 # ---------------------------------------------------------------------------
