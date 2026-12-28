@@ -112,6 +112,12 @@
                     "energy_password": "Actualize apenas se alterou a sua palavra-passe em mijnenergie.quatt.io."
                 }
             },
+            "remote": {
+                "description": "Configure a ligação remota à bomba de calor Quatt através da API móvel.\nIntroduza o ID do CIC (por exemplo, CIC-xxxx-xxxx-xxxx).",
+                "data": {
+                    "cic": "ID do CIC"
+                }
+            },
             "auth": {
                 "title": "Iniciar sessão na API móvel Quatt",
                 "description": "Introduza o seu nome para criar uma conta anónima na API móvel Quatt. Estes dados apenas são guardados localmente no Home Assistant e reutilizados para todos os dispositivos Quatt que adicionar.",
@@ -146,6 +152,16 @@
                         "description": "O Home Assistant deixou de conseguir iniciar sessão na API móvel da Quatt para {name}, pelo que os dados remotos (como Chill, insights e estado) não estão disponíveis. Emparelhar novamente este CIC resolve isto.\n\n![Localização do botão de emparelhamento](/quatt_static/pair.png)\n\nCertifique-se de que está perto do CIC e, em seguida, prima 'Enviar'. Dentro de 60 segundos, prima o botão do dispositivo CIC para concluir o emparelhamento."
                     }
                 }
+            }
+        }
+    },
+    "entity": {
+        "sensor": {
+            "observed_compressor_starts": {
+                "name": "Arranques do compressor observados"
+            },
+            "compressor_tracking_since": {
+                "name": "Arranques do compressor registados desde"
             }
         }
     }
